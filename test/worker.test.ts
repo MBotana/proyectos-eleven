@@ -575,3 +575,20 @@ test('sincronización: pagos de los links publicados (botón «Ingresar informac
   const r5 = await sincronizar(env, tok, { proy: [PROY('GAL-LIN-1')], lb, red: [RED('GAL-RED-1-1')], pagos: [{ c: ['GAL-LIN-1-30', 'Backlink Publicado', 'quizás', ''] }], soloRevisar: true });
   assert.equal(r5.rev.ok, false); assert.match(r5.rev.errores.join(' '), /tiene que ser Sí o No/);
 });
+
+test('favorito: también trae los pagos de los links publicados', async () => {
+  const env = mkEnv(), tok = (await call(env, '/api/setup', 'POST', { email: 'martin.botana@agenciaeleven.com', password: 'clave-segura-1' })).j.token;
+  await env.DB.prepare('DELETE FROM projects').run();
+  const lb = [LB('GAL-LIN-1-30', { estado: 'Backlink Publicado' }), LB('GAL-LIN-1-32', { estado: 'Backlink Publicado' }), LB('GAL-LIN-1-34')];
+  const as = await favorito(env, tok, 'appsheet', [['lbProy', H_PROY, [PROY('GAL-LIN-1')]], ['lb', H_LB, lb], ['red', H_RED, [RED('GAL-RED-1-1')]],
+    ['pagos', H_PAGOS, [PAGO('GAL-LIN-1-30', 'No', 'Pagado'), PAGO('GAL-LIN-1-32', 'Sí', 'Anulado')]]]);
+  assert.equal(as.status, 200, JSON.stringify(as.j));
+  assert.equal(as.j.verificacion.ok, true);
+  assert.deepEqual(as.j.pagos, { leidos: true, revisados: 2, sinPago: ['GAL-LIN-1-32'] });
+  const d = (await call(env, '/api/data', 'GET', undefined, tok)).j;
+  assert.equal(d.lb.find((x: any) => x.as_code === 'GAL-LIN-1-32').sin_pago, 1);
+  // sin la lectura de pagos se aplica igual y avisa
+  const sin = await favorito(env, tok, 'appsheet', [['lbProy', H_PROY, [PROY('GAL-LIN-1')]], ['lb', H_LB, lb], ['red', H_RED, [RED('GAL-RED-1-1')]]]);
+  assert.equal(sin.j.aplicado, true);
+  assert.ok(sin.j.advertencias.some((a: string) => /Pagos de links publicados: no se leyó/.test(a)), JSON.stringify(sin.j.advertencias));
+});
