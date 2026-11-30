@@ -261,7 +261,8 @@ export async function syncPreparar(env: Env, sid: string) {
   let meta: Record<string, unknown> = {};
   // tipo: 'appsheet' (favorito en AppSheet), 'reporte' (favorito en el reporte: solo objetivos) o 'completa' (Claude: AppSheet y, si puede, el reporte)
   const tipo = String(run.tipo || 'completa'), AS: Parte[] = ['lbProy', 'lb', 'red'], OBJ: Parte[] = ['objLin', 'objRed'];
-  const usar = tipo === 'reporte' ? OBJ : tipo === 'appsheet' ? AS : PARTES, requeridas = tipo === 'reporte' ? OBJ : AS;
+  // el favorito en AppSheet también lee los pagos de los links publicados (opcional: si faltan, quedan los de antes)
+  const usar = tipo === 'reporte' ? OBJ : tipo === 'appsheet' ? [...AS, 'pagos' as Parte] : PARTES, requeridas = tipo === 'reporte' ? OBJ : AS;
   for (const parte of usar) {
     const esq = ESQUEMA[parte], lecs = juntar(lotes, parte, errores);
     if (!lecs[1] && !lecs[2]) {
