@@ -1,15 +1,21 @@
 // Proyectos Eleven — datos y reglas compartidas entre el servidor y la app.
 
-/** Estados de tarea de Link Building, en el orden en que avanza en AppSheet. */
-export const ESTADOS_LB = ['No Iniciado', 'Gestión de Backlink', 'Para Enviar', 'Enviado a Medio', 'Revisión y Validación', 'FLAG NO_EDITION_DOC', 'Backlink Publicado', 'Backlink Publicado - MANUAL_INDEX', 'Backlink Publicado - Sin Pago', 'Backlink Publicado - REQUIERE ESQUEMA PRECIOS', 'Cerrado', 'Anulado'];
-/** Link publicado (unidad hecha): cualquier variante de "Backlink Publicado", o Cerrado. */
+/** Estados de tarea de Link Building, en el orden en que avanza en AppSheet (lista oficial de Eleven, 29/11/2026).
+ *  Después vienen las variantes de "Backlink Publicado" y otras marcas que AppSheet también muestra como estado. */
+export const ESTADOS_LB_OFICIALES = ['Iniciación', 'Gestión de Backlink', 'Revisión y Validación', 'Para Enviar', 'Enviado a Medio', 'Revisión de Backlink', 'Backlink Publicado', 'Backlink Publicado - Sin Pago'];
+export const ESTADOS_LB = [...ESTADOS_LB_OFICIALES, 'Backlink Publicado - MANUAL_INDEX', 'Backlink Publicado - REQUIERE ESQUEMA PRECIOS', 'FLAG NO_EDITION_DOC', 'No Iniciado', 'Cerrado', 'Anulado'];
+/** AppSheet dice "Backlink Publicado" (cualquier variante) o Cerrado. Así cuenta las entregas el reporte de seguimiento. */
 export const esPublicado = (e) => /^Backlink Publicado/.test(e || '') || e === 'Cerrado';
+/** Publicado pero sin pagar: el estado lo dice, o la tarea tiene el botón «Ingresar información de Pago» en AppSheet (sin_pago). */
+export const sinPago = (t) => !!t && t.estado !== 'Cerrado' && esPublicado(t.estado) && (t.estado === 'Backlink Publicado - Sin Pago' || Number(t.sin_pago) === 1);
+/** Link que cuenta como hecho para el objetivo: publicado y con el pago resuelto. */
+export const cuentaPublicado = (t) => !!t && esPublicado(t.estado) && !sinPago(t);
 /** Fuera de la lista de activas (como en AppSheet). */
 export const esCerradoLB = (e) => e === 'Cerrado' || e === 'Anulado';
 /** Compatibilidad: objeto con .has() para el resto del código. */
 export const PUBLICADOS = { has: esPublicado };
 /** Estados de la negociación con el medio. */
-export const ESTADOS_NEG = ['', 'Solicitado', 'En Negociación', 'Acuerdo Alcanzado', 'Acuerdo Vencido', 'Acuerdo Agotado'];
+export const ESTADOS_NEG = ['', 'Solicitado', 'En Negociación', 'Acuerdo Alcanzado', 'Acuerdo Vencido', 'Acuerdo Agotado', 'Cerrado'];
 /** Estados de redacción vistos en AppSheet (Gestión Content → Tasks). "Pendiente" = creada acá, todavía no cargada en AppSheet. */
 export const ESTADOS_RED = ['Pendiente', 'Revisión General', 'Entrega', 'Entrega - REQUIERE ESQUEMA PRECIOS', 'Para CMS', 'Para CMS - REQUIERE ESQUEMA PRECIOS', 'Cerrado'];
 export const esCerradoRED = (e) => e === 'Cerrado' || e === 'Anulado';
@@ -93,12 +99,14 @@ export function avisosLB(t, proyecto, todas = []) {
  * confirmado: false = deducido, falta verificarlo con las tareas de prueba.
  */
 export const PASOS_LB = {
+  'Iniciación': { botones: ['Edit'], falta: ['URL del cliente', 'Anchor text', 'Medio (dominio, tráfico, DR)'], sigue: 'Gestión de Backlink', confirmado: false },
   'No Iniciado': { botones: ['Edit'], falta: ['URL del cliente', 'Anchor text', 'Medio (dominio, tráfico, DR)'], sigue: 'Gestión de Backlink', confirmado: false },
   'Gestión de Backlink': { botones: ['Crear redacción', 'Solicitar Negociación', 'Edit'], falta: ['Negociación en "Acuerdo Alcanzado" (aparece "Continuar")', 'Sin avisos de medio repetido', 'Redacción creada'], sigue: 'Para Enviar', confirmado: false },
   'Para Enviar': { botones: ['Auditar Redacción', 'Continuar', 'Edit'], falta: ['Redacción auditada', 'Pago solicitado (se genera en "Pagos")'], sigue: 'Enviado a Medio', confirmado: false },
   'FLAG NO_EDITION_DOC': { botones: ['Auditar Redacción', 'Continuar'], falta: ['El documento de redacción no está editado/auditado: auditar la redacción'], sigue: 'Para Enviar', confirmado: false },
   'Enviado a Medio': { botones: ['Continuar', 'Edit'], falta: ['Que el medio publique la nota'], sigue: 'Backlink Publicado', confirmado: false },
   'Revisión y Validación': { botones: [], falta: ['Validación del líder del proyecto (por DR o parámetros fuera de rango)'], sigue: 'Gestión de Backlink', confirmado: false },
+  'Revisión de Backlink': { botones: [], falta: ['Que se revise el backlink publicado'], sigue: 'Backlink Publicado', confirmado: false },
   'Backlink Publicado': { botones: ['Continuar', 'Edit'], falta: ['URL de la publicación', 'Pago / comprobante'], sigue: 'Cerrado', confirmado: false },
   'Backlink Publicado - MANUAL_INDEX': { botones: ['Continuar'], falta: ['Indexación manual de la URL publicada'], sigue: 'Cerrado', confirmado: false },
   'Backlink Publicado - Sin Pago': { botones: ['Continuar'], falta: ['Registrar o eximir el pago'], sigue: 'Cerrado', confirmado: false },
@@ -114,7 +122,7 @@ export const PASOS_RED = {
 /** Desde qué estado se puede cargar la redacción de un link (en AppSheet aparece "Crear redacción" en Gestión de Backlink). */
 /** Estados de link building en los que AppSheet deja editar el documento de redacción. */
 export const DOC_EDITABLE_LB = ['Gestión de Backlink', 'FLAG NO_EDITION_DOC'];
-export const puedeRedactarLB = (estado) => estado !== 'No Iniciado' && estado !== 'Anulado';
+export const puedeRedactarLB = (estado) => estado !== 'No Iniciado' && estado !== 'Iniciación' && estado !== 'Anulado';
 
 /** Fecha AAAA-MM-DD en una zona horaria. */
 export function hoyEn(tz = 'America/Argentina/Buenos_Aires', ms = Date.now()) {
@@ -243,16 +251,25 @@ export function planificar({ projects, medios, lb, plan, month, hoy = hoyEn() })
 }
 
 // ======================= Alertas, notas y sugerencias =======================
-const LIDER_RE = /Sin Pago|Revisión y Validación/i;
+const LIDER_RE = /Revisión y Validación/i;
 const ESQUEMA_RE = /REQUIERE ESQUEMA PRECIOS/i;
+/** Por qué un link publicado no cuenta como pagado (texto para el líder). */
+export function motivoSinPago(t) {
+  const e = String(t.pago_estado || '').trim();
+  if (e) return `Pago «${e}»: falta ingresar la información de pago`;
+  return t.estado === 'Backlink Publicado - Sin Pago' ? 'Estado «Sin Pago»: falta ingresar la información de pago' : 'Sin pago registrado: falta ingresar la información de pago';
+}
 /**
- * Alertas de tus tareas: qué hablar con el líder, tareas quietas hace mucho, links publicados sin pagar,
- * problemas de indexación y avisos que muestra AppSheet. Devuelve { lider, quietas, impagas, indexacion, appsheet, sugerencias }.
+ * Alertas: qué hablar con el líder, tareas quietas hace mucho, links publicados sin pagar,
+ * problemas de indexación y avisos que muestra AppSheet. Devuelve { lider, quietas, impagas, pagoSolicitado, indexacion, appsheet, sugerencias }.
+ * todas = true: todas las tareas de tus proyectos (vista de líder); si no, solo las asignadas a vos.
  */
-export function alertas({ lb, red, projects }, { hoy = hoyEn(), diasQuieta = 14, yo = YO } = {}) {
-  const mias = lb.filter((t) => t.usuario === yo), miasR = red.filter((r) => r.usuario === yo);
+export function alertas({ lb, red, projects }, { hoy = hoyEn(), diasQuieta = 14, yo = YO, todas = false } = {}) {
+  const activos = new Set(projects.filter((p) => p.active !== 0).map((p) => p.code));
+  const mias = todas ? lb.filter((t) => activos.has(t.project)) : lb.filter((t) => t.usuario === yo);
+  const miasR = todas ? red.filter((r) => activos.has(r.project)) : red.filter((r) => r.usuario === yo);
   const P = (c) => projects.find((p) => p.code === c);
-  const out = { lider: [], quietas: [], impagas: [], indexacion: [], appsheet: [], sugerencias: [] };
+  const out = { lider: [], quietas: [], impagas: [], pagoSolicitado: [], indexacion: [], appsheet: [], sugerencias: [] };
   const lim = Date.parse(hoy) - diasQuieta * 864e5;
   // "requiere esquema de precios" es del proyecto, no de cada tarea: una sola alerta por proyecto
   const esquema = {};
@@ -264,7 +281,9 @@ export function alertas({ lb, red, projects }, { hoy = hoyEn(), diasQuieta = 14,
     else if (LIDER_RE.test(t.estado)) out.lider.push({ ...it, motivo: t.estado });
     else { const av = esPublicado(t.estado) ? [] : avisosLB(t, P(t.project), lb).filter((a) => /líder/.test(a)); if (av.length) out.lider.push({ ...it, motivo: av[0] }); }
     if (t.estado === 'Backlink Publicado - MANUAL_INDEX' || /indexaci/i.test(t.as_aviso || '')) out.indexacion.push({ ...it, motivo: t.as_aviso || 'Publicado con indexación manual: revisar que Google la indexe' });
-    if (esPublicado(t.estado) && t.estado !== 'Cerrado' && t.pago_estado && !/^pagad/i.test(t.pago_estado) && !/exim/i.test(t.pago_estado)) out.impagas.push({ ...it, motivo: `Pago "${t.pago_estado}"${t.precio ? ` · ${t.moneda} ${t.precio}` : ''}` });
+    // sin pago = AppSheet muestra «Ingresar información de Pago» (o el estado lo dice): no cuenta como publicado
+    if (sinPago(t)) out.impagas.push({ ...it, motivo: motivoSinPago(t) + (t.precio ? ` · ${t.moneda} ${t.precio}` : '') });
+    else if (esPublicado(t.estado) && t.estado !== 'Cerrado' && /solicitad/i.test(t.pago_estado || '') && !/pagad/i.test(t.pago_estado || '')) out.pagoSolicitado.push({ ...it, motivo: `Pago solicitado, todavía sin pagar${t.precio ? ` · ${t.moneda} ${t.precio}` : ''}` });
     if (t.as_aviso && !/indexaci/i.test(t.as_aviso)) out.appsheet.push({ ...it, motivo: t.as_aviso });
     if (t.estado_at && t.estado_at < lim && t.estado !== 'Cerrado') out.quietas.push({ ...it, motivo: `${Math.floor((Date.parse(hoy) - t.estado_at) / 864e5)} días en "${t.estado}"`, dias: Math.floor((Date.parse(hoy) - t.estado_at) / 864e5) });
   }
@@ -303,12 +322,14 @@ export function tipoHoras(kind, t, planMes = []) {
 export const QUIEN = { yo: 'Vos', ia: 'IA (Gemini)', claude: 'Claude', sync: 'Sincronización AppSheet' };
 
 // ======================= Modo líder =======================
-/** Semáforo de una tarea: ok = terminada, warn = vence en 7 días o menos, bad = vencida o con problema de indexación, '' = en curso. */
+/** Semáforo de una tarea: ok = terminada (link publicado y pagado), warn = vence en 7 días o menos, bad = vencida o publicada sin pago, '' = en curso. */
 export function semaforo(kind, t, hoy = hoyEn()) {
   if (kind === 'lb') {
     if (t.estado === 'Anulado') return { c: 'off', txt: 'Anulada' };
-    if (t.estado === 'Backlink Publicado - MANUAL_INDEX' || /indexaci/i.test(t.as_aviso || '')) return { c: 'bad', txt: 'Problema de indexación' };
-    if (esPublicado(t.estado)) return { c: 'ok', txt: 'Publicado' };
+    // publicado sin pago: no cuenta como hecho hasta que se cargue el pago
+    if (sinPago(t)) return { c: 'bad', txt: 'Publicado sin pago' };
+    // publicado con indexación manual: cuenta como publicado (igual que el reporte), con aviso en «Para revisar»
+    if (esPublicado(t.estado)) return { c: 'ok', txt: t.estado === 'Backlink Publicado - MANUAL_INDEX' || /indexaci/i.test(t.as_aviso || '') ? 'Publicado · indexación manual' : 'Publicado' };
     const d = t.deadline;
     if (d && d < hoy) return { c: 'bad', txt: 'Vencida' };
     if (d && d <= addDays(hoy, 7)) return { c: 'warn', txt: 'Por vencer' };
@@ -328,11 +349,15 @@ export function resumenProyecto(p, { lb, red }, mes, hoy = hoyEn()) {
   const cuenta = { ok: 0, warn: 0, bad: 0, '': 0 };
   for (const t of delMes) { const c = semaforo(lin ? 'lb' : 'red', t, hoy).c; if (c in cuenta) cuenta[c]++; }
   const abiertasViejas = arr.filter((t) => !delMes.includes(t) && semaforo(lin ? 'lb' : 'red', t, hoy).c === 'bad').length;
+  // cómo lo cuenta el reporte de seguimiento (todo «Backlink Publicado», pagado o no) y lo que queda afuera por falta de pago
+  const publicadosAS = lin ? delMes.filter((t) => esPublicado(t.estado)).length : null, sinPagoMes = lin ? delMes.filter(sinPago).length : 0;
+  const delReporte = num(p.params?.entregadasMes);
   const c = (p.params?.costos || {})[mes];
   const tope = c ? num(c.tope) : null, gastado = c ? num(c.gastado) || 0 : null;
   return {
     code: p.code, cliente: p.cliente, tipo: p.tipo, total: delMes.length, terminadas: cuenta.ok, porVencer: cuenta.warn, vencidas: cuenta.bad, enCurso: cuenta[''],
     objetivo: num(lin ? p.params?.linksMes : p.params?.piezasMes) || null, atrasadasDeOtrosMeses: abiertasViejas,
+    publicadosAS, sinPago: sinPagoMes, entregadasReporte: delReporte, reporteAl: p.params?.objetivosAt || '',
     tope, gastado, pctPresupuesto: tope ? Math.round((gastado / tope) * 100) : null,
   };
 }

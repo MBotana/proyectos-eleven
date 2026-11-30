@@ -174,12 +174,23 @@ test('alertas: líder, quietas, impagas e indexación', () => {
     { id: '4', project: 'GAL-LIN-1', as_code: 'GAL-LIN-1-4', usuario: 'Martín Botana', estado: 'Gestión de Backlink', dr: 10, medio: 'a.com', estado_at: viejo },
     { id: '5', project: 'GAL-LIN-1', as_code: 'GAL-LIN-1-5', usuario: 'Otra', estado: 'Gestión de Backlink', estado_at: viejo },
     { id: '6', project: 'NAV-LIN-5', as_code: 'NAV-LIN-5-6', usuario: 'Martín Botana', estado: 'Para Enviar', mail_eleven: 'laura@x', estado_at: Date.parse(hoy) },
+    { id: '7', project: 'GAL-LIN-1', as_code: 'GAL-LIN-1-32', usuario: 'Martín Botana', estado: 'Backlink Publicado', sin_pago: 1, pago_estado: 'Error en Pago', estado_at: Date.parse(hoy) },
+    { id: '8', project: 'LAV-LIN-4', as_code: 'LAV-LIN-4-2', usuario: 'Martín Botana', estado: 'Backlink Publicado - Sin Pago', estado_at: Date.parse(hoy) },
+    { id: '9', project: 'TEL-LIN-2', as_code: 'TEL-LIN-2-160', usuario: 'Franco Mercado', estado: 'Backlink Publicado', sin_pago: 1, pago_estado: 'Anulado', estado_at: Date.parse(hoy) },
   ];
   const projects = PROYECTOS_INICIALES.map((p: any) => ({ ...p, active: 1 }));
   const a = alertas({ lb, red: [], projects }, { hoy, diasQuieta: 14 });
   assert.deepEqual(a.lider.map((x: any) => x.id).sort(), ['4', 'NAV-LIN-5']);
   assert.match(a.lider.find((x: any) => x.kind === 'proyecto').motivo, /requiere esquema de precios · 1 tarea/);
-  assert.deepEqual(a.impagas.map((x: any) => x.id), ['2']);
+  // sin pago = botón «Ingresar información de Pago» o estado «Sin Pago»; «Solicitado» sin el botón cuenta como pagado (solo se informa)
+  assert.deepEqual(a.impagas.map((x: any) => x.id), ['7', '8']);
+  assert.match(a.impagas[0].motivo, /Pago «Error en Pago»/);
+  assert.deepEqual(a.pagoSolicitado.map((x: any) => x.id), ['2']);
+  assert.ok(!a.lider.some((x: any) => x.id === '8'), '«Sin Pago» ya no va como validación del líder');
+  // vista de líder: todas las tareas de los proyectos, no solo las tuyas
+  const t = alertas({ lb, red: [], projects }, { hoy, diasQuieta: 14, todas: true });
+  assert.deepEqual(t.impagas.map((x: any) => x.id), ['7', '8', '9']);
+  assert.deepEqual(t.quietas.map((x: any) => x.id).sort(), ['4', '5']);
   assert.deepEqual(a.indexacion.map((x: any) => x.id), ['3']);
   assert.deepEqual(a.quietas.map((x: any) => x.id), ['4'], 'solo las mías');
   assert.match(a.sugerencias[0].texto, /Enviar 1 link desde laura@x/);
@@ -270,7 +281,11 @@ test('modo líder: semáforo y resumen por proyecto', async () => {
   const { semaforo, resumenProyecto } = await import('../public/shared.js');
   const hoy = '2026-11-22';
   assert.equal(semaforo('lb', { estado: 'Backlink Publicado', deadline: '2026-11-30' }, hoy).c, 'ok');
-  assert.equal(semaforo('lb', { estado: 'Backlink Publicado - MANUAL_INDEX' }, hoy).c, 'bad');
+  // indexación manual: cuenta como publicado (como el reporte); sin pago: no cuenta
+  assert.deepEqual(semaforo('lb', { estado: 'Backlink Publicado - MANUAL_INDEX' }, hoy), { c: 'ok', txt: 'Publicado · indexación manual' });
+  assert.deepEqual(semaforo('lb', { estado: 'Backlink Publicado', sin_pago: 1 }, hoy), { c: 'bad', txt: 'Publicado sin pago' });
+  assert.equal(semaforo('lb', { estado: 'Backlink Publicado - Sin Pago' }, hoy).c, 'bad');
+  assert.equal(semaforo('lb', { estado: 'Cerrado', sin_pago: 1 }, hoy).c, 'ok', 'Cerrado siempre cuenta');
   assert.equal(semaforo('lb', { estado: 'Gestión de Backlink', deadline: '2026-11-25' }, hoy).c, 'warn');
   assert.equal(semaforo('lb', { estado: 'Para Enviar', deadline: '2026-10-31' }, hoy).c, 'bad');
   assert.equal(semaforo('red', { estado: 'Entrega', entregada: '2026-11-02' }, hoy).c, 'ok');
@@ -278,6 +293,10 @@ test('modo líder: semáforo y resumen por proyecto', async () => {
   const lb = [{ project: 'NAV-LIN-5', estado: 'Backlink Publicado', deadline: '2026-11-30' }, { project: 'NAV-LIN-5', estado: 'Para Enviar', deadline: '2026-11-25' }, { project: 'NAV-LIN-5', estado: 'Gestión de Backlink', deadline: '2026-10-31' }];
   const r = resumenProyecto(p, { lb, red: [] }, '2026-11', hoy);
   assert.deepEqual([r.total, r.terminadas, r.porVencer, r.atrasadasDeOtrosMeses, r.pctPresupuesto, r.objetivo], [2, 1, 1, 1, 30, 11]);
+  // publicados según el reporte vs. los que cuentan (pagados)
+  const lb2 = [...lb, { project: 'NAV-LIN-5', estado: 'Backlink Publicado - Sin Pago', deadline: '2026-11-30' }, { project: 'NAV-LIN-5', estado: 'Backlink Publicado - MANUAL_INDEX', deadline: '2026-11-30' }];
+  const r2 = resumenProyecto({ ...p, params: { ...p.params, entregadasMes: 3, objetivosAt: '2026-11-29' } }, { lb: lb2, red: [] }, '2026-11', hoy);
+  assert.deepEqual([r2.terminadas, r2.publicadosAS, r2.sinPago, r2.entregadasReporte, r2.vencidas], [2, 3, 1, 3, 1]);
 });
 
 test('conectar Claude: enlace de un solo uso, objetivos del reporte y link de AppSheet', async () => {
@@ -328,7 +347,9 @@ async function lote(env: any, sid: string, clave: string, parte: string, lectura
   for (let i = 0; i < tandas.length; i++) r = await handle(new Request('https://pe.test/api/sync/lote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-sync-key': clave, origin }, body: JSON.stringify({ sid, parte, lectura, seq: i, ultimo: i === tandas.length - 1, encabezado, filas: tandas[i], meta }) }), env);
   return r!;
 }
-async function sincronizar(env: any, tok: string, o: { proy: any[]; lb: any[]; red: any[]; lb2?: any[]; hLb?: string[]; objLin?: any[]; objRed?: any[]; email?: string; confirmar?: boolean; soloRevisar?: boolean }) {
+const H_PAGOS = ['Código', 'Estado Tarea', 'Ingresar información de Pago', 'Estado Pago'];
+const PAGO = (code: string, boton: 'Sí' | 'No', estadoPago = '', estado = 'Backlink Publicado') => ({ c: [code, estado, boton, estadoPago] });
+async function sincronizar(env: any, tok: string, o: { proy: any[]; lb: any[]; red: any[]; lb2?: any[]; hLb?: string[]; objLin?: any[]; objRed?: any[]; pagos?: any[]; pagos2?: any[]; email?: string; confirmar?: boolean; soloRevisar?: boolean }) {
   const s = (await call(env, '/api/sync/iniciar', 'POST', {}, tok)).j;
   for (const lectura of [1, 2]) {
     await lote(env, s.sid, s.clave, 'lbProy', lectura, H_PROY, o.proy);
@@ -336,6 +357,7 @@ async function sincronizar(env: any, tok: string, o: { proy: any[]; lb: any[]; r
     await lote(env, s.sid, s.clave, 'red', lectura, H_RED, o.red);
     if (o.objLin) await lote(env, s.sid, s.clave, 'objLin', lectura, H_OBJ, o.objLin, undefined, 'https://datastudio.google.com');
     if (o.objRed) await lote(env, s.sid, s.clave, 'objRed', lectura, H_OBJ, o.objRed, undefined, 'https://datastudio.google.com');
+    if (o.pagos) await lote(env, s.sid, s.clave, 'pagos', lectura, H_PAGOS, lectura === 2 && o.pagos2 ? o.pagos2 : o.pagos);
   }
   const rev = (await call(env, '/api/sync/revisar', 'POST', { sid: s.sid }, tok)).j;
   if (o.soloRevisar) return { s, rev, ap: null as any };
@@ -513,4 +535,43 @@ test('favorito: si hay cambios sospechosos queda esperando tu confirmación en l
 test('el front limpia las marcas de una cuenta anterior al crear una cuenta nueva', async () => {
   const fs = await import('node:fs'), src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(/if \(S\.invitacion \|\| S\.setup\) \{[\s\S]{0,260}pe_\(bienv_\|instalada\$/.test(src), 'al crear la cuenta se borran pe_bienv_*, pe_instalada y afines');
+});
+
+test('sincronización: pagos de los links publicados (botón «Ingresar información de Pago»)', async () => {
+  const env = mkEnv(), tok = (await call(env, '/api/setup', 'POST', { email: 'martin.botana@agenciaeleven.com', password: 'clave-segura-1' })).j.token;
+  await env.DB.prepare("DELETE FROM projects").run();
+  const lb = [LB('GAL-LIN-1-30', { estado: 'Backlink Publicado' }), LB('GAL-LIN-1-31', { estado: 'Backlink Publicado - MANUAL_INDEX' }), LB('GAL-LIN-1-32', { estado: 'Backlink Publicado' }),
+    LB('GAL-LIN-1-33', { estado: 'Cerrado' }), LB('GAL-LIN-1-34')];
+  const pagos = [PAGO('GAL-LIN-1-30', 'No', 'Pagado'), PAGO('GAL-LIN-1-31', 'No', 'Solicitado', 'Backlink Publicado - MANUAL_INDEX'), PAGO('GAL-LIN-1-32', 'Sí', 'Error en Pago')];
+  const { rev, ap } = await sincronizar(env, tok, { proy: [PROY('GAL-LIN-1')], lb, red: [RED('GAL-RED-1-1')], pagos,
+    objLin: [{ c: ['X', 'GAL-LIN-1', 'Líder', 'feb 2026', 'ene 2027', 'Cantidad', 'Mensual', '3', '2'] }], objRed: [{ c: ['X', 'GAL-RED-1', 'Líder', 'feb 2026', 'ene 2027', 'Cantidad', 'Mensual', '8', '-6'] }] });
+  assert.equal(rev.ok, true, JSON.stringify(rev.errores));
+  assert.deepEqual(rev.pagos, { leidos: true, revisados: 3, sinPago: ['GAL-LIN-1-32'] });
+  assert.equal(ap.j.verificacion.ok, true, JSON.stringify(ap.j.verificacion));
+  let d = (await call(env, '/api/data', 'GET', undefined, tok)).j;
+  const t = (c: string) => d.lb.find((x: any) => x.as_code === c);
+  assert.deepEqual([t('GAL-LIN-1-32').sin_pago, t('GAL-LIN-1-32').pago_estado], [1, 'Error en Pago']);
+  assert.deepEqual([t('GAL-LIN-1-31').sin_pago, t('GAL-LIN-1-31').pago_estado], [0, 'Solicitado']);
+  const p = (c: string) => d.projects.find((x: any) => x.code === c).params;
+  assert.deepEqual([p('GAL-LIN-1').entregadasMes, p('GAL-RED-1').entregadasMes], [2, -6], 'entregadas del reporte, aunque vengan negativas');
+
+  // si falta revisar un publicado, no se toca ningún pago (quedan los de antes) y se avisa
+  const r2 = await sincronizar(env, tok, { proy: [PROY('GAL-LIN-1')], lb, red: [RED('GAL-RED-1-1')], pagos: pagos.slice(0, 2) });
+  assert.equal(r2.rev.ok, true);
+  assert.equal(r2.rev.pagos.leidos, false);
+  assert.ok(r2.rev.advertencias.some((a: string) => /faltó revisar 1 link publicado \(GAL-LIN-1-32\)/.test(a)), JSON.stringify(r2.rev.advertencias));
+  d = (await call(env, '/api/data', 'GET', undefined, tok)).j;
+  assert.equal(t('GAL-LIN-1-32').sin_pago, 1, 'queda como estaba');
+
+  // ya pagado: se limpia la marca
+  const r3 = await sincronizar(env, tok, { proy: [PROY('GAL-LIN-1')], lb, red: [RED('GAL-RED-1-1')], pagos: [pagos[0], pagos[1], PAGO('GAL-LIN-1-32', 'No', 'Pagado')] });
+  assert.equal(r3.ap.j.verificacion.ok, true);
+  d = (await call(env, '/api/data', 'GET', undefined, tok)).j;
+  assert.deepEqual([t('GAL-LIN-1-32').sin_pago, t('GAL-LIN-1-32').pago_estado], [0, 'Pagado']);
+
+  // las dos lecturas de pagos tienen que coincidir; un valor raro en el botón frena todo
+  const r4 = await sincronizar(env, tok, { proy: [PROY('GAL-LIN-1')], lb, red: [RED('GAL-RED-1-1')], pagos, pagos2: [pagos[0], pagos[1], PAGO('GAL-LIN-1-32', 'No', 'Pagado')], soloRevisar: true });
+  assert.equal(r4.rev.ok, false); assert.match(r4.rev.errores.join(' '), /Pagos de links publicados: las dos lecturas no coinciden/);
+  const r5 = await sincronizar(env, tok, { proy: [PROY('GAL-LIN-1')], lb, red: [RED('GAL-RED-1-1')], pagos: [{ c: ['GAL-LIN-1-30', 'Backlink Publicado', 'quizás', ''] }], soloRevisar: true });
+  assert.equal(r5.rev.ok, false); assert.match(r5.rev.errores.join(' '), /tiene que ser Sí o No/);
 });

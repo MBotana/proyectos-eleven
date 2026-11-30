@@ -58,6 +58,8 @@ export const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS sync_runs (sid TEXT PRIMARY KEY, uid TEXT NOT NULL, clave TEXT NOT NULL, created_at INTEGER NOT NULL, estado TEXT NOT NULL DEFAULT 'leyendo', informe TEXT NOT NULL DEFAULT '')`,
   `ALTER TABLE sync_runs ADD COLUMN tipo TEXT NOT NULL DEFAULT 'completa'`,
   `CREATE TABLE IF NOT EXISTS sync_stage (sid TEXT NOT NULL, parte TEXT NOT NULL, lectura INTEGER NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (sid, parte, lectura, seq))`,
+  // link publicado que en AppSheet todavía tiene el botón «Ingresar información de Pago» (= sin pago, no cuenta como publicado)
+  `ALTER TABLE lb_tasks ADD COLUMN sin_pago INTEGER NOT NULL DEFAULT 0`,
 ];
 
 /** Tablas que pasan a tener clave por usuario (se reconstruyen una vez). */

@@ -4,7 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { SCHEMA, MIGRATIONS, REBUILD } from './schema.ts';
 import { PROMPTS_INICIALES, PROMPTS_VERSION } from './prompts.ts';
-import { PROYECTOS_INICIALES, PLAN_INICIAL, SEED_VERSION, TIPOS_SERVICIO, ESTADOS_NEG, PRIORIDADES, MONEDAS, PUBLICADOS, TAREAS, YO, hoyEn, addDays, tipoHoras, QUIEN, DOC_EDITABLE_LB } from '../public/shared.js';
+import { PROYECTOS_INICIALES, PLAN_INICIAL, SEED_VERSION, TIPOS_SERVICIO, ESTADOS_NEG, PRIORIDADES, MONEDAS, PUBLICADOS, TAREAS, YO, hoyEn, addDays, tipoHoras, QUIEN, DOC_EDITABLE_LB, esPublicado } from '../public/shared.js';
 import { ESQUEMA, PARTES, juntar, normalizar, compararLecturas, nombreEnAppSheet, diferencias, verificarGuardado, type Lote, type Parte } from './sync.ts';
 
 /** Usuario de la sesión (cada uno ve solo lo suyo). */
@@ -264,7 +264,11 @@ export async function syncPreparar(env: Env, sid: string) {
   const usar = tipo === 'reporte' ? OBJ : tipo === 'appsheet' ? AS : PARTES, requeridas = tipo === 'reporte' ? OBJ : AS;
   for (const parte of usar) {
     const esq = ESQUEMA[parte], lecs = juntar(lotes, parte, errores);
-    if (!lecs[1] && !lecs[2]) { if (requeridas.includes(parte)) errores.push(`${esq.nombre}: no se leyó.`); else advertencias.push(`${esq.nombre}: no se leyó; los objetivos del mes quedan como estaban.`); continue; }
+    if (!lecs[1] && !lecs[2]) {
+      if (requeridas.includes(parte)) errores.push(`${esq.nombre}: no se leyó.`);
+      else advertencias.push(`${esq.nombre}: no se leyó; ${parte === 'pagos' ? 'los pagos de los links quedan como en la sincronización anterior' : 'los objetivos del mes quedan como estaban'}.`);
+      continue;
+    }
     if (!lecs[1] || !lecs[2]) { errores.push(`${esq.nombre}: falta una de las dos lecturas.`); continue; }
     meta = { ...meta, ...lecs[1].meta };
     const antes = errores.length, a = normalizar(parte, lecs[1], errores, advertencias), b = normalizar(parte, lecs[2], errores, []);
@@ -291,10 +295,24 @@ export async function syncPreparar(env: Env, sid: string) {
   const codsAct = new Set(actProy.map((p) => p.code)), nuevos = [...quiero].filter((c) => !codsAct.has(c)).sort();
   const desactivados = actProy.filter((p) => p.active && !quiero.has(p.code)).map((p) => p.code).sort();
   // objetivos del mes (reporte de seguimiento)
-  const obj: Record<string, number | null> = {}, sinObjetivo: string[] = [];
+  const obj: Record<string, number | null> = {}, ent: Record<string, number | null> = {}, sinObjetivo: string[] = [];
   for (const [parte, tipo] of [['objLin', 'LIN'], ['objRed', 'RED']] as const) {
     const m = fotos[parte]; if (!m) continue;
-    for (const c of [...quiero].filter((x) => x.includes(`-${tipo}-`))) { if (m.has(c)) obj[c] = m.get(c).piezasMes; else sinObjetivo.push(c); }
+    for (const c of [...quiero].filter((x) => x.includes(`-${tipo}-`))) { if (m.has(c)) { obj[c] = m.get(c).piezasMes; ent[c] = m.get(c).entregadasMes ?? null; } else sinObjetivo.push(c); }
+  }
+  // pagos de los links publicados: tienen que estar revisados TODOS los publicados; si falta alguno, no se toca ningún pago
+  let fotoPagos: any[] | null = null;
+  const pagosInf = { leidos: false, revisados: 0, sinPago: [] as string[] };
+  if (fotos.pagos) {
+    const pg = fotos.pagos, publicados = fotoLb.filter((r) => esPublicado(r.estado) && r.estado !== 'Cerrado');
+    const faltan = publicados.filter((r) => !pg.has(r.as_code)).map((r) => r.as_code);
+    if (faltan.length) adv.push(`Pagos: faltó revisar ${faltan.length} link${faltan.length > 1 ? 's' : ''} publicado${faltan.length > 1 ? 's' : ''} (${faltan.slice(0, 5).join(', ')}${faltan.length > 5 ? '…' : ''}); los pagos quedan como en la sincronización anterior.`);
+    else {
+      const movidos = publicados.filter((r) => pg.get(r.as_code).estado && pg.get(r.as_code).estado !== r.estado).map((r) => r.as_code);
+      if (movidos.length) adv.push(`Pagos: ${movidos.slice(0, 5).join(', ')} cambi${movidos.length > 1 ? 'aron' : 'ó'} de estado mientras se leía; volvé a sincronizar para confirmar su pago.`);
+      fotoPagos = publicados.map((r) => ({ as_code: r.as_code, sin_pago: pg.get(r.as_code).sin_pago, pago_estado: pg.get(r.as_code).pago_estado }));
+      Object.assign(pagosInf, { leidos: true, revisados: publicados.length, sinPago: fotoPagos.filter((x) => x.sin_pago).map((x) => x.as_code) });
+    }
   }
   if (sinObjetivo.length) adv.push(`Sin objetivo en el reporte de seguimiento: ${sinObjetivo.join(', ')} (la app los muestra como «sin objetivo»).`);
   // lo que pide confirmación antes de aplicar
@@ -311,9 +329,10 @@ export async function syncPreparar(env: Env, sid: string) {
     proyectos: { tuyos: [...quiero].sort(), nuevos, ocultos: desactivados },
     links: resumen(dLb, fotoLb.length), redacciones: resumen(dRed, fotoRed.length),
     objetivos: { leidos: !!(fotos.objLin || fotos.objRed), actualizados: Object.keys(obj).length, sinObjetivo },
+    pagos: pagosInf,
     borradas: [...dLb.borradas, ...dRed.borradas].slice(0, 30), vaciados: [...dLb.vaciados, ...dRed.vaciados].slice(0, 30) };
   await env.DB.prepare('UPDATE sync_runs SET estado = ?, informe = ? WHERE sid = ?').bind('revisado', JSON.stringify(informe), run.sid).run();
-  return { informe, fotoLb, fotoRed, quiero, fotos, obj, actProy, yo, asUrl: linkAppSheet(meta.as_url), tipo };
+  return { informe, fotoLb, fotoRed, fotoPagos, quiero, fotos, obj, ent, actProy, yo, asUrl: linkAppSheet(meta.as_url), tipo };
 }
 /** Solo objetivos del reporte de seguimiento (el favorito tocado en el reporte): no toca tareas. */
 async function prepararObjetivos(env: Env, run: any, base: any, fotos: Partial<Record<Parte, Map<string, any>>>, adv: string[]) {
@@ -321,11 +340,12 @@ async function prepararObjetivos(env: Env, run: any, base: any, fotos: Partial<R
   const proys = (await env.DB.prepare('SELECT code, tipo, params FROM projects WHERE uid = ? AND active = 1').bind(uidOf(env)).all()).results as any[];
   if (!proys.length) { base.errores.push('Todavía no tenés proyectos: primero sincronizá AppSheet (tocá el favorito con AppSheet abierto).'); return { informe: base, tipo: 'reporte' }; }
   const obj: Record<string, number | null> = {}, sinObjetivo: string[] = [];
-  for (const p of proys) { const m = fotos[p.tipo === 'LIN' ? 'objLin' : 'objRed']!; if (m.has(p.code)) obj[p.code] = m.get(p.code).piezasMes; else { obj[p.code] = null; sinObjetivo.push(p.code); } }
+  const ent: Record<string, number | null> = {};
+  for (const p of proys) { const m = fotos[p.tipo === 'LIN' ? 'objLin' : 'objRed']!; if (m.has(p.code)) { obj[p.code] = m.get(p.code).piezasMes; ent[p.code] = m.get(p.code).entregadasMes ?? null; } else { obj[p.code] = null; ent[p.code] = null; sinObjetivo.push(p.code); } }
   if (sinObjetivo.length) adv.push(`Sin objetivo en el reporte de seguimiento: ${sinObjetivo.join(', ')} (la app los muestra como «sin objetivo»).`);
   const informe = { ...base, ok: true, tipo: 'reporte', advertencias: [...new Set(adv)].slice(0, 40), objetivos: { leidos: true, actualizados: Object.values(obj).filter((v) => v !== null).length, sinObjetivo } };
   await env.DB.prepare('UPDATE sync_runs SET estado = ?, informe = ? WHERE sid = ?').bind('revisado', JSON.stringify(informe), run.sid).run();
-  return { informe, tipo: 'reporte', obj, proys };
+  return { informe, tipo: 'reporte', obj, ent, proys };
 }
 
 /** Aplica la foto revisada de una sola vez (lote atómico) y después compara lo guardado con lo leído. */
@@ -334,7 +354,7 @@ export async function syncAplicar(env: Env, sid: string, confirmar = false) {
   if (!inf.ok) throw httpErr('La lectura tiene errores: no se aplicó nada.', 409, inf);
   if (inf.requiereConfirmacion && !confirmar) throw httpErr('Hay cambios que necesitan tu confirmación: no se aplicó nada.', 409, inf);
   if ((p as any).tipo === 'reporte') return aplicarObjetivos(env, sid, p as any);
-  const { fotoLb, fotoRed, quiero, fotos, obj, actProy, yo, asUrl } = p as Required<typeof p>;
+  const { fotoLb, fotoRed, fotoPagos, quiero, fotos, obj, ent, actProy, yo, asUrl } = p as Required<typeof p>;
   const uid = uidOf(env), now = Date.now(), hoy = hoyEn(TZ), st: any[] = [], P = (sql: string, ...a: unknown[]) => st.push(env.DB.prepare(sql).bind(...a));
   // proyectos
   const prev = new Map(actProy.map((x: any) => [x.code, JSON.parse(x.params || '{}')]));
@@ -344,7 +364,7 @@ export async function syncAplicar(env: Env, sid: string, confirmar = false) {
     const tablero = fotos.lbProy!.get(code), tipo = code.includes('-LIN-') ? 'LIN' : 'RED';
     const params: any = { ...(prev.get(code) || {}) };
     if (tablero) Object.assign(params, { presupuestoMensual: tablero.presupuesto, monedaPresupuesto: tablero.moneda, estadoAS: tablero.estado, inicio: tablero.inicio, cierre: tablero.cierre });
-    if (fotos[tipo === 'LIN' ? 'objLin' : 'objRed']) { const v = code in obj ? obj[code] : null; Object.assign(params, { piezasMes: v, objetivosAt: hoy }, tipo === 'LIN' ? { linksMes: v } : {}); }
+    if (fotos[tipo === 'LIN' ? 'objLin' : 'objRed']) { const v = code in obj ? obj[code] : null; Object.assign(params, { piezasMes: v, entregadasMes: code in ent ? ent[code] : null, objetivosAt: hoy }, tipo === 'LIN' ? { linksMes: v } : {}); }
     const cliente = tablero?.cliente || clientes.get(code.split('-')[0]) || code.split('-')[0];
     if (prev.has(code)) P('UPDATE projects SET cliente = ?, active = 1, params = ? WHERE uid = ? AND code = ?', cliente, JSON.stringify(params), uid, code);
     else P('INSERT INTO projects (uid, code, cliente, tipo, active, params, orden) VALUES (?, ?, ?, ?, 1, ?, ?)', uid, code, cliente, tipo, JSON.stringify(params), orden++);
@@ -359,6 +379,11 @@ export async function syncAplicar(env: Env, sid: string, confirmar = false) {
      estado_at = CASE WHEN lb_tasks.estado = excluded.estado THEN COALESCE(lb_tasks.estado_at, excluded.estado_at) ELSE excluded.estado_at END`,
   now, now, now, uid, JSON.stringify(fotoLb.map((r: any) => ({ ...r, id: idTarea(env, r.as_code) }))));
   P("DELETE FROM lb_tasks WHERE uid = ? AND prueba = 0 AND as_code != '' AND as_code NOT IN (SELECT value FROM json_each(?))", uid, JSON.stringify(fotoLb.map((r: any) => r.as_code)));
+  // pagos (solo si se revisaron todos los links publicados): lo que no está publicado queda sin marca
+  if (fotoPagos) {
+    const pj = JSON.stringify(fotoPagos), de = (c: string) => `(SELECT json_extract(value, '$.${c}') FROM json_each(?) WHERE json_extract(value, '$.as_code') = lb_tasks.as_code)`;
+    P(`UPDATE lb_tasks SET sin_pago = COALESCE(${de('sin_pago')}, 0), pago_estado = COALESCE(${de('pago_estado')}, '') WHERE uid = ? AND prueba = 0 AND as_code != ''`, pj, pj, uid);
+  }
   // redacciones
   const redCols = ['id', 'project', 'as_code', 'tema', 'pais', 'idioma', 'subproyecto', 'variante', 'fecha_entrega', 'prioridad', 'estado', 'deadline_estado', 'usuario', 'entregada'];
   const redUpd = redCols.filter((c) => !['id', 'project', 'as_code'].includes(c));
@@ -380,16 +405,18 @@ export async function syncAplicar(env: Env, sid: string, confirmar = false) {
   if (env.DB.batch) await env.DB.batch(st); else for (const s of st) await s.run();
   // verificación: lo guardado tiene que ser exactamente lo leído
   const q = async (sql: string) => (await env.DB.prepare(sql).bind(uid).all()).results as any[];
-  const dif = [...verificarGuardado('lb', await q("SELECT * FROM lb_tasks WHERE uid = ? AND prueba = 0 AND as_code != ''"), fotoLb), ...verificarGuardado('red', await q("SELECT * FROM redacciones WHERE uid = ? AND prueba = 0 AND as_code != ''"), fotoRed)];
+  const guardLb = await q("SELECT * FROM lb_tasks WHERE uid = ? AND prueba = 0 AND as_code != ''");
+  const dif = [...verificarGuardado('lb', guardLb, fotoLb), ...verificarGuardado('red', await q("SELECT * FROM redacciones WHERE uid = ? AND prueba = 0 AND as_code != ''"), fotoRed)];
+  if (fotoPagos) { const g = new Map(guardLb.map((x: any) => [x.as_code, x])); for (const x of fotoPagos) { const y: any = g.get(x.as_code); if (!y || Number(y.sin_pago) !== x.sin_pago || String(y.pago_estado) !== String(x.pago_estado)) dif.push(`${x.as_code}: el pago no quedó como en AppSheet`); } }
   const verificacion = { ok: dif.length === 0, diferencias: dif };
   await putS(env, 'as_sync_info', JSON.stringify({ ...info, verificado: verificacion.ok }));
   return { ...inf, aplicado: true, verificacion };
 }
 
-async function aplicarObjetivos(env: Env, sid: string, p: { informe: any; obj: Record<string, number | null>; proys: any[] }) {
+async function aplicarObjetivos(env: Env, sid: string, p: { informe: any; obj: Record<string, number | null>; ent?: Record<string, number | null>; proys: any[] }) {
   const uid = uidOf(env), hoy = hoyEn(TZ), st: any[] = [];
   for (const x of p.proys) {
-    const v = p.obj[x.code] ?? null, params = { ...JSON.parse(x.params || '{}'), piezasMes: v, objetivosAt: hoy, ...(x.tipo === 'LIN' ? { linksMes: v } : {}) };
+    const v = p.obj[x.code] ?? null, params = { ...JSON.parse(x.params || '{}'), piezasMes: v, entregadasMes: p.ent?.[x.code] ?? null, objetivosAt: hoy, ...(x.tipo === 'LIN' ? { linksMes: v } : {}) };
     st.push(env.DB.prepare('UPDATE projects SET params = ? WHERE uid = ? AND code = ?').bind(JSON.stringify(params), uid, x.code));
   }
   st.push(env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(`${uid}:obj_at`, hoy));
