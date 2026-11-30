@@ -1,6 +1,6 @@
 ---
 name: proyectos-eleven
-description: Sincroniza a pedido la app Proyectos Eleven (versión líder, solo lectura) con AppSheet (Eleven - Operaciones) y el reporte de seguimiento. Lee dos veces cada tabla, valida todo y aplica una foto completa solo si no hay errores. Usar cuando el usuario pida conectar, sincronizar, actualizar o traer datos de AppSheet a Proyectos Eleven.
+description: Sincroniza a pedido la app Proyectos Eleven (versión líder, solo lectura) con AppSheet (Eleven - Operaciones) y el reporte de seguimiento. Lee dos veces cada tabla y los pagos de los links publicados, valida todo y aplica una foto completa solo si no hay errores. Usar cuando el usuario pida conectar, sincronizar, actualizar o traer datos de AppSheet a Proyectos Eleven.
 ---
 
 # Proyectos Eleven ← AppSheet (versión líder)
@@ -130,6 +130,92 @@ window.__peSync = { estado: 'leyendo', paso: 'empezando', leidas: {} };
 
 Consultá `window.__peSync` cada 10 segundos hasta que `estado` sea `listo` o `error`. Mientras tanto **no cambies de pestaña ni la minimices**. Si termina en `error`, traé la pestaña al frente y repetí este paso **una vez** (con el mismo `SID`). Si vuelve a fallar, avisale al usuario con el texto del error y no sigas.
 
+### 2b. Leer los pagos de los links publicados (pestaña AppSheet)
+
+Un link en «Backlink Publicado» (o una de sus variantes) **no está pago si su tarea muestra el botón «Ingresar información de Pago»**, y entonces no cuenta como publicado. Ese botón solo se ve abriendo cada tarea, así que este código abre una por una las tareas publicadas (solo para mirar: **no toca ningún botón**) y lo hace dos veces.
+
+Con la pestaña de AppSheet **al frente**, ejecutá este código **tal cual**, reemplazando solo `SID`, `CLAVE` y `ORIGEN` (los mismos del paso 1). Tarda unos minutos (unos 5 segundos por link publicado).
+
+```js
+{
+const SID = 'SID', CLAVE = 'CLAVE', ORIGEN = 'ORIGEN';
+// Proyectos Eleven · pagos de los links publicados. Solo lee: abre cada tarea en «Backlink Publicado» y mira si AppSheet muestra
+// el botón «Ingresar información de Pago» (= sin pago). No toca ningún botón. Recorre todo dos veces y manda las lecturas a la app.
+window.__pePagos = { estado: 'leyendo', paso: 'empezando', leidas: {} };
+(async () => {
+  const E = window.__pePagos, espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const app = (location.hash.match(/appName=([^&]+)/) || [])[1];
+    if (!/appsheet\.com$/.test(location.host) || !app) throw new Error('Esta pestaña no tiene abierta la app Eleven - Operaciones.');
+    const visible = () => { if (document.visibilityState !== 'visible') throw new Error('La pestaña de AppSheet dejó de estar a la vista: AppSheet no dibuja las tareas en segundo plano.'); };
+    const etiqueta = (e) => (e.getAttribute('aria-label') || e.getAttribute('title') || '').trim();
+    // 1) la lista de links publicados (código, estado y la clave de fila con la que AppSheet abre la tarea)
+    E.paso = 'buscando los links publicados';
+    location.hash = 'appName=' + app + '&view=Operations'; await espera(1500);
+    location.hash = 'appName=' + app + '&view=Link_Building&vss=';
+    const tabla = () => [...document.querySelectorAll('.TableView')].map((tv) => ({ tv, enc: [...(tv.querySelector('.TableView__header')?.children || [])].map((c) => c.innerText.trim()) }))
+      .find((t) => t.enc.includes('Código') && t.enc.includes('Anchors') && t.tv.querySelector('.TableViewRow'));
+    let t = null; for (let i = 0; i < 180 && !(t = tabla()); i++) { visible(); await espera(500); }
+    if (!t) throw new Error('La vista Link_Building no terminó de cargar la tabla de tareas.');
+    await espera(2500); t = tabla();
+    const ic = t.enc.indexOf('Código'), ie = t.enc.indexOf('Estado Tarea');
+    if (ie < 0) throw new Error('La tabla de tareas no tiene la columna «Estado Tarea».');
+    const sc = t.tv.querySelector('.TableView__list') || t.tv, lista = new Map();
+    sc.scrollTop = 0; await espera(1000);
+    for (let quietas = 0, vueltas = 0; quietas < 3 && vueltas < 5000; vueltas++) {
+      visible();
+      for (const r of sc.querySelectorAll('.TableViewRow')) {
+        const c = [...r.children].map((x) => x.innerText.trim()), k = c[ic], fila = (r.id.match(/^Table_RowElement_.*?linkbuilding_(.+)$/i) || [])[1];
+        if (/^[A-Z0-9]{2,5}-LIN-.+-\d+$/.test(k || '') && /^Backlink Publicado/.test(c[ie] || '')) {
+          if (!fila) throw new Error(`No encontré la clave de fila de ${k}.`);
+          lista.set(k, { fila, estado: c[ie] });
+        }
+      }
+      const antes = sc.scrollTop; sc.scrollTop += sc.clientHeight * 0.7; await espera(400);
+      quietas = sc.scrollTop === antes ? quietas + 1 : 0;
+    }
+    E.total = lista.size;
+    // 2) cada tarea, dos veces (la segunda con más espera, así confirma a la primera)
+    const leer = async (k, { fila, estado }, extra) => {
+      location.hash = 'appName=' + app + '&row=' + fila + '&view=Task_LinkBuilding';
+      let ok = false;
+      for (let i = 0; i < 60; i++) {
+        await espera(250); visible();
+        const txt = document.body.innerText;
+        if (/view=Task_LinkBuilding/.test(location.hash) && location.hash.includes(fila) && txt.includes(k + '\n') && [...document.querySelectorAll('[aria-label],[title]')].some((e) => e.offsetParent && etiqueta(e) === 'Añadir un nuevo método de pago')) { ok = true; break; }
+      }
+      if (!ok) throw new Error(`La tarea ${k} no terminó de abrir.`);
+      await espera(extra);
+      const txt = document.body.innerText;
+      const boton = [...document.querySelectorAll('[aria-label],[title]')].some((e) => e.offsetParent && etiqueta(e) === 'Ingresar información de Pago');
+      const sec = (txt.match(/\nPagos\n\d+\n([\s\S]*?)(?=\nComentarios\n|\nDocumentos\n|$)/) || [])[1] || '';
+      const pagos = [...sec.matchAll(new RegExp(k.replace(/[.-]/g, '\\$&') + '\\n([^\\n]+)', 'g'))].map((m) => m[1].trim());
+      return { c: [k, estado, boton ? 'Sí' : 'No', [...new Set(pagos)].join(' / ')] };
+    };
+    const enviar = async (lectura, filas) => {
+      const n = Math.max(1, Math.ceil(filas.length / 150));
+      for (let i = 0; i < n; i++) {
+        const r = await fetch(ORIGEN + '/api/sync/lote', { method: 'POST', headers: { 'content-type': 'application/json', 'x-sync-key': CLAVE },
+          body: JSON.stringify({ sid: SID, parte: 'pagos', lectura, seq: i, ultimo: i === n - 1, encabezado: ['Código', 'Estado Tarea', 'Ingresar información de Pago', 'Estado Pago'], filas: filas.slice(i * 150, (i + 1) * 150) }) });
+        const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
+      }
+      E.leidas['pagos' + lectura] = filas.length;
+    };
+    for (const [lectura, extra] of [[1, 1200], [2, 1800]]) {
+      const filas = []; let i = 0;
+      for (const [k, v] of lista) { E.paso = `revisando pagos (lectura ${lectura}): ${++i} de ${lista.size}`; filas.push(await leer(k, v, extra)); }
+      E.paso = `enviando pagos (lectura ${lectura})`; await enviar(lectura, filas);
+    }
+    location.hash = 'appName=' + app + '&view=Operations';
+    E.estado = 'listo'; E.paso = 'listo';
+  } catch (e) { E.estado = 'error'; E.error = e.message; }
+})();
+'iniciado'
+}
+```
+
+Consultá `window.__pePagos` cada 15 segundos hasta que `estado` sea `listo` o `error` (`paso` dice por dónde va). Mientras tanto **no cambies de pestaña ni la minimices**. Si termina en `error`, traé la pestaña al frente y repetilo **una vez**. Si vuelve a fallar, seguí sin los pagos (la app conserva los de la sincronización anterior) y avisalo al final con el texto del error.
+
 ### 3. Leer los objetivos del reporte (pestaña nueva)
 
 1. Abrí el **Reporte** (página "Seguimiento Link Building") y ponelo al frente. Si no carga o pide acceso, no pidas acceso: salteá este paso (la app conserva los objetivos anteriores con su fecha) y avisalo al final.
@@ -200,6 +286,7 @@ window.__inf = await PE.syncRevisar(window.__s.sid); window.__inf
 ```
 - `ok: false` → **no se escribió nada**. Contale al usuario los `errores` tal cual, y que vuelva a tocar **Sincronizar**. Terminá acá.
 - `requiereConfirmacion: true` → mostrale los `motivosConfirmacion` en una lista corta y preguntá si los aplica. Sin un "sí" explícito, no apliques.
+- `pagos.leidos: false` con una advertencia de «Pagos» → se aplica igual, pero los pagos quedan como estaban: avisalo al final.
 
 ### 5. Aplicar (pestaña APP)
 
@@ -211,4 +298,4 @@ Se aplica todo junto o nada. Después la app compara lo guardado con lo leído: 
 ### 6. Cerrar
 
 1. En APP: `await PE.tiempo('Sincronizar AppSheet', window.__inicio, Date.now())`.
-2. Respondé con un resumen breve: links y redacciones (total, nuevas, cambiadas, borradas), proyectos, objetivos actualizados (o por qué no), advertencias y el resultado de la verificación. Decile que ya puede volver a la ventana de Proyectos Eleven: se actualiza sola.
+2. Respondé con un resumen breve: links y redacciones (total, nuevas, cambiadas, borradas), proyectos, objetivos actualizados (o por qué no), **links publicados sin pago** (`pagos.sinPago`, o por qué no se leyeron los pagos), advertencias y el resultado de la verificación. Decile que ya puede volver a la ventana de Proyectos Eleven: se actualiza sola.

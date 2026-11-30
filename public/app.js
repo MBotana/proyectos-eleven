@@ -1,5 +1,5 @@
 // Proyectos Eleven — app de escritorio (PWA instalable desde Chrome o Edge). Un solo usuario; todo se guarda en el servidor.
-import { ESTADOS_LB, ESTADOS_NEG, ESTADOS_RED, PRIORIDADES, MONEDAS, PUBLICADOS, TAREAS, TIPOS_SERVICIO, YO as YO_DEF, esCerradoLB, esCerradoRED, PASOS_LB, PASOS_RED, puedeRedactarLB, avisosLB, hoyEn, addDays, normDomain, compiladoAMedios, aptoMedio, planificar, alertas, QUIEN, DOC_EDITABLE_LB, semaforo, resumenProyecto } from './shared.js';
+import { ESTADOS_LB, ESTADOS_NEG, ESTADOS_RED, PRIORIDADES, MONEDAS, PUBLICADOS, TAREAS, TIPOS_SERVICIO, YO as YO_DEF, esCerradoLB, esCerradoRED, PASOS_LB, PASOS_RED, puedeRedactarLB, avisosLB, hoyEn, addDays, normDomain, compiladoAMedios, aptoMedio, planificar, alertas, QUIEN, DOC_EDITABLE_LB, semaforo, resumenProyecto, sinPago } from './shared.js';
 
 /** Tu nombre en AppSheet (cada usuario ve sus tareas); se toma de la sesión al cargar. */
 let YO = YO_DEF;
@@ -509,39 +509,47 @@ VIEWS_FN.tablero = () => {
   // el objetivo sale solo del reporte de seguimiento; si un proyecto no tiene, se muestra «sin objetivo» (no se inventa con las tareas del mes)
   const conObj = (arr) => arr.filter((r) => r.objetivo !== null), sinObj = rs.filter((r) => r.objetivo === null).map((r) => r.code);
   const pubs = sum(conObj(lin), 'terminadas'), obj = sum(conObj(lin), 'objetivo'), ent = sum(conObj(red), 'terminadas'), totRed = sum(conObj(red), 'objetivo');
+  const sinPagoMes = sum(conObj(lin), 'sinPago');
+  // control contra el reporte de seguimiento (solo para el mes en que se leyó): avisa los proyectos donde no coincide
+  const delReporte = (r) => r.entregadasReporte !== null && r.entregadasReporte !== undefined && (r.reporteAl || '').startsWith(mes);
+  // (solo links: el reporte cuenta todo «Backlink Publicado» por mes planificado, pagado o no)
+  const difReporte = lin.filter((r) => delReporte(r) && r.entregadasReporte !== r.publicadosAS).map((r) => `${r.code} (reporte ${r.entregadasReporte}, AppSheet ${r.publicadosAS})`);
   const venc = sum(rs, 'vencidas') + sum(rs, 'atrasadasDeOtrosMeses'), porV = sum(rs, 'porVencer');
   const conTope = lin.filter((r) => r.tope), tope = sum(conTope, 'tope'), gast = sum(conTope, 'gastado');
   const a = misAlertas(), qh = quehaceres(a);
   const card = (r) => `<div class="card pcard" data-act="lproy" data-p="${h(r.code)}"><div class="ch"><h2 class="mono">${h(r.code)}</h2><span class="sub">${h(r.cliente)}</span>
       ${r.vencidas + r.atrasadasDeOtrosMeses ? `<span class="tag bad" style="margin-left:auto">${r.vencidas + r.atrasadasDeOtrosMeses} para atender</span>` : r.porVencer ? `<span class="tag warn" style="margin-left:auto">${r.porVencer} por vencer</span>` : `<span class="tag ok" style="margin-left:auto">Al día</span>`}</div>
     <div class="cb"><div style="display:flex;align-items:baseline;gap:8px"><span class="big">${r.terminadas}</span><span class="mute">${r.objetivo === null ? `${r.tipo === 'LIN' ? 'publicados' : 'entregadas'} · <span class="tag warn">sin objetivo</span>` : `de ${r.objetivo} ${r.tipo === 'LIN' ? 'links publicados' : 'redacciones entregadas'} (objetivo)`}</span></div>
-      ${barraSemaforo(r)}<div class="small mute" style="margin-top:6px">${r.terminadas} terminadas · ${r.enCurso} en curso · ${r.porVencer} por vencer · ${r.vencidas} vencidas o con problema${r.atrasadasDeOtrosMeses ? ` · ${r.atrasadasDeOtrosMeses} atrasadas de meses anteriores` : ''}</div>${medidorPresupuesto(r)}</div></div>`;
+      ${barraSemaforo(r)}<div class="small mute" style="margin-top:6px">${r.terminadas} terminadas · ${r.enCurso} en curso · ${r.porVencer} por vencer · ${r.vencidas} vencidas o con problema${r.sinPago ? ` (${r.sinPago} publicado${r.sinPago > 1 ? 's' : ''} sin pago)` : ''}${r.atrasadasDeOtrosMeses ? ` · ${r.atrasadasDeOtrosMeses} atrasadas de meses anteriores` : ''}</div>${medidorPresupuesto(r)}</div></div>`;
   return {
     title: 'Tablero', sub: `${mesLargo(mes)} · vista de líder, solo lectura`,
     actions: `<input type="month" data-f="mes" value="${h(mes)}" style="width:auto">`,
     body: `<div class="kpis">
-      <div class="kpi"><div class="k">Links publicados</div><div class="v">${pubs} <span class="mute" style="font-size:14px;font-weight:500">/ ${obj}</span></div><div class="meter"><i class="sem-ok" style="width:${Math.min(100, pct(pubs, obj))}%"></i></div><div class="d">${pct(pubs, obj)}% del objetivo del mes</div></div>
+      <div class="kpi"><div class="k">Links publicados</div><div class="v">${pubs} <span class="mute" style="font-size:14px;font-weight:500">/ ${obj}</span></div><div class="meter"><i class="sem-ok" style="width:${Math.min(100, pct(pubs, obj))}%"></i></div><div class="d">${pct(pubs, obj)}% del objetivo del mes${sinPagoMes ? ` · <span class="t-bad">${sinPagoMes} publicado${sinPagoMes > 1 ? 's' : ''} sin pago no cuenta${sinPagoMes > 1 ? 'n' : ''}</span>` : ''}</div></div>
       <div class="kpi"><div class="k">Redacciones entregadas</div><div class="v">${ent} <span class="mute" style="font-size:14px;font-weight:500">/ ${totRed}</span></div><div class="meter"><i class="sem-ok" style="width:${pct(ent, totRed)}%"></i></div><div class="d">${pct(ent, totRed)}% del objetivo del mes</div></div>
       <div class="kpi ${venc ? 'hot' : ''}"><div class="k">Vencidas o con problemas</div><div class="v t-${venc ? 'bad' : 'ok'}">${venc}</div><div class="d">${porV} por vencer en 7 días</div></div>
       <div class="kpi"><div class="k">Presupuesto de links usado</div><div class="v">${tope ? pct(gast, tope) + '%' : '—'}</div><div class="meter"><i class="sem-${pct(gast, tope) > 100 ? 'bad' : pct(gast, tope) >= 90 ? 'warn' : 'ok'}" style="width:${Math.min(100, pct(gast, tope))}%"></i></div><div class="d">${tope ? `$ ${fmtN(gast, 0)} de $ ${fmtN(tope, 0)}` : 'Sin topes cargados'}</div></div></div>
     ${sinObj.length ? `<p class="small mute" style="margin:8px 0 0">Sin objetivo en el reporte de seguimiento (no se cuentan en los totales): ${sinObj.map(h).join(', ')}</p>` : ''}
+    ${difReporte.length ? `<p class="small mute" style="margin:6px 0 0">${semDot('warn')} El reporte de seguimiento cuenta distinto que AppSheet en: ${difReporte.map(h).join(' · ')}</p>` : ''}
     <div class="card" style="margin-top:20px"><div class="ch"><h2>Quehaceres</h2><span class="sub">Lo que necesita una decisión o un seguimiento</span></div>${qh.length ? `<table class="tbl"><tbody>${qh.map((q) => `<tr data-act="lproy" data-p="${h(q.p)}" style="cursor:pointer"><td style="width:24px">${semDot(q.c)}</td><td><b>${h(q.txt)}</b>${q.det ? `<div class="small mute">${h(q.det)}</div>` : ''}</td><td class="mono nowrap mute">${h(q.p)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nada pendiente.</div>'}</div>
     <h3 class="seccion">Link building</h3><div class="pgrid">${lin.map(card).join('') || '<div class="empty">Sin proyectos de links.</div>'}</div>
     ${red.length ? `<h3 class="seccion">Redacciones</h3><div class="pgrid">${red.map(card).join('')}</div>` : ''}
-    <p class="small mute">${semDot('ok')} terminada ${semDot('')} en curso ${semDot('warn')} vence en 7 días o menos ${semDot('bad')} vencida o con problema de indexación</p>`,
+    <p class="small mute">${semDot('ok')} terminada (link publicado y pagado) ${semDot('')} en curso ${semDot('warn')} vence en 7 días o menos ${semDot('bad')} vencida o publicada sin pago</p>`,
   };
 };
 /** Pendientes del líder, agrupados por proyecto. */
 function quehaceres(a) {
   const out = [], porP = (arr) => arr.reduce((m, x) => ((m[x.project] ||= []).push(x), m), {});
   for (const x of a.lider.filter((x) => x.kind === 'proyecto')) out.push({ c: 'bad', p: x.project, txt: `${x.project} requiere esquema de precios`, det: x.motivo.replace(/^El proyecto requiere esquema de precios · /, '') });
-  for (const [p, arr] of Object.entries(porP(a.impagas))) out.push({ c: 'warn', p, txt: `${arr.length} link${arr.length > 1 ? 's' : ''} publicado${arr.length > 1 ? 's' : ''} sin pagar`, det: arr.map((x) => x.code).join(', ') });
+  for (const [p, arr] of Object.entries(porP(a.impagas))) out.push({ c: 'bad', p, txt: `${arr.length} link${arr.length > 1 ? 's' : ''} publicado${arr.length > 1 ? 's' : ''} sin pago (no cuenta${arr.length > 1 ? 'n' : ''} para el objetivo)`, det: arr.map((x) => `${x.code}: ${x.motivo.replace(/: falta ingresar la información de pago/, '')}`).join(' · ').slice(0, 260) });
+  for (const [p, arr] of Object.entries(porP(a.pagoSolicitado || []))) out.push({ c: '', p, txt: `${arr.length} con el pago solicitado, todavía sin pagar`, det: arr.map((x) => x.code).join(', ') });
   for (const [p, arr] of Object.entries(porP(a.indexacion))) out.push({ c: 'bad', p, txt: `${arr.length} con problemas de indexación`, det: arr.map((x) => x.code).join(', ') });
   for (const [p, arr] of Object.entries(porP(a.lider.filter((x) => x.kind !== 'proyecto')))) out.push({ c: 'warn', p, txt: `${arr.length} necesita${arr.length > 1 ? 'n' : ''} validación del líder`, det: arr.map((x) => `${x.code}: ${x.motivo}`).join(' · ').slice(0, 220) });
   const t = hoy(); const venc = {};
   for (const x of [...S.data.lb.map((o) => ['lb', o]), ...S.data.red.map((o) => ['red', o])]) if (semaforo(x[0], x[1], t).txt === 'Vencida') (venc[x[1].project] ||= []).push(x[1]);
   for (const [p, arr] of Object.entries(venc)) out.push({ c: 'bad', p, txt: `${arr.length} tarea${arr.length > 1 ? 's' : ''} vencida${arr.length > 1 ? 's' : ''}`, det: [...new Set(arr.map((x) => x.usuario).filter(Boolean))].join(', ') });
-  return out.sort((x, y) => (x.c === 'bad' ? 0 : 1) - (y.c === 'bad' ? 0 : 1) || x.p.localeCompare(y.p));
+  const peso = { bad: 0, warn: 1, '': 2 };
+  return out.sort((x, y) => (peso[x.c] ?? 3) - (peso[y.c] ?? 3) || x.p.localeCompare(y.p));
 }
 VIEWS_FN.lproyectos = () => {
   const ps = S.data.projects.filter((p) => p.active), cur = S.f.lProj && ps.some((p) => p.code === S.f.lProj) ? S.f.lProj : ps[0]?.code, p = proj(cur), t = hoy();
@@ -549,7 +557,8 @@ VIEWS_FN.lproyectos = () => {
   const lin = p.tipo === 'LIN', kind = lin ? 'lb' : 'red', f = S.f;
   let arr = S.data[kind].filter((x) => x.project === cur).map((x) => ({ x, s: semaforo(kind, x, t), d: lin ? x.deadline : x.fecha_entrega }));
   if (f.lMes) arr = arr.filter((o) => (o.d || '').startsWith(f.lMes));
-  if (f.lSem) arr = arr.filter((o) => (f.lSem === 'run' ? o.s.c === '' : o.s.c === f.lSem));
+  if (f.lSem === 'sinpago') arr = arr.filter((o) => lin && sinPago(o.x));
+  else if (f.lSem) arr = arr.filter((o) => (f.lSem === 'run' ? o.s.c === '' : o.s.c === f.lSem));
   else arr = arr.filter((o) => o.s.c !== 'off');
   const orden = { bad: 0, warn: 1, '': 2, ok: 3, off: 4 };
   arr.sort((a, b) => orden[a.s.c] - orden[b.s.c] || String(a.d || '9').localeCompare(String(b.d || '9')));
@@ -560,9 +569,9 @@ VIEWS_FN.lproyectos = () => {
     <div class="cols c21" style="margin-top:0"><div class="card"><div class="ch"><h2>${h(p.cliente)} · ${mesLargo(f.mes)}</h2></div><div class="cb">${barraSemaforo(r)}<div class="small mute" style="margin-top:6px">${r.terminadas} terminadas ${r.objetivo === null ? '(sin objetivo en el reporte)' : `de ${r.objetivo} (objetivo)`} · ${r.enCurso} en curso · ${r.porVencer} por vencer · ${r.vencidas} vencidas</div></div></div>
       <div class="card"><div class="cb">${medidorPresupuesto(r) || '<div class="small mute">Sin presupuesto cargado para este proyecto.</div>'}</div></div></div>
     <div class="toolbar" style="margin-top:16px"><select data-f="lMes"><option value="">Todos los meses</option>${opts(meses, f.lMes, meses.map(mesLargo))}</select>
-      <select data-f="lSem">${opts(['', 'bad', 'warn', 'run', 'ok', 'off'], f.lSem, ['Todas (sin anuladas)', 'Vencidas o con problema', 'Por vencer', 'En curso', 'Terminadas', 'Anuladas'])}</select><span class="mute small" style="margin-left:auto">${arr.length} tarea${arr.length === 1 ? '' : 's'}</span></div>
+      <select data-f="lSem">${opts(['', 'bad', 'warn', 'run', 'ok', 'off', 'sinpago'], f.lSem, ['Todas (sin anuladas)', 'Vencidas o con problema', 'Por vencer', 'En curso', 'Terminadas', 'Anuladas', 'Publicados sin pago'])}</select><span class="mute small" style="margin-left:auto">${arr.length} tarea${arr.length === 1 ? '' : 's'}</span></div>
     <div class="card tblwrap"><table class="tbl lider"><thead><tr><th></th><th>Código</th><th>${lin ? 'Anchor' : 'Tema'}</th>${lin ? '<th>Medio</th>' : ''}<th>Asignado</th><th>Estado</th><th>${lin ? 'Mes plan.' : 'Entrega'}</th><th>Situación</th></tr></thead><tbody>
-      ${arr.map(({ x, s, d }) => `<tr class="row-${s.c || 'run'}"><td>${semDot(s.c, s.txt)}</td><td class="mono nowrap">${h(x.as_code)}</td><td class="wrap" style="max-width:340px">${h(lin ? x.anchor : x.tema) || '<span class="mute">—</span>'}</td>${lin ? `<td>${h(normDomain(x.medio))}</td>` : ''}<td class="nowrap">${h(x.usuario)}</td><td class="small">${h(x.estado)}</td><td class="nowrap">${lin ? fmtMes(d) : fmtD(d)}</td><td class="nowrap t-${s.c || 'run'}"><b>${h(s.txt)}</b></td></tr>`).join('') || '<tr><td colspan="8" class="empty">No hay tareas con estos filtros.</td></tr>'}</tbody></table></div>`,
+      ${arr.map(({ x, s, d }) => `<tr class="row-${s.c || 'run'}"><td>${semDot(s.c, s.txt)}</td><td class="mono nowrap">${h(x.as_code)}</td><td class="wrap" style="max-width:340px">${h(lin ? x.anchor : x.tema) || '<span class="mute">—</span>'}</td>${lin ? `<td>${h(normDomain(x.medio))}</td>` : ''}<td class="nowrap">${h(x.usuario)}</td><td class="small">${h(x.estado)}${lin && x.pago_estado ? `<div class="mute">Pago: ${h(x.pago_estado)}</div>` : ''}</td><td class="nowrap">${lin ? fmtMes(d) : fmtD(d)}</td><td class="nowrap t-${s.c || 'run'}"><b>${h(s.txt)}</b></td></tr>`).join('') || '<tr><td colspan="8" class="empty">No hay tareas con estos filtros.</td></tr>'}</tbody></table></div>`,
   };
 };
 VIEWS_FN.lalertas = () => {
@@ -658,7 +667,7 @@ async function armarPlan() {
 }
 
 // ---------- Notas y alertas ----------
-function misAlertas() { if (S._al && S._al.d === S.data) return S._al.v; const v = alertas(S.data, { hoy: hoy(), diasQuieta: Number(S.data.settings.dias_quieta || 14), yo: YO }); S._al = { d: S.data, v }; return v; }
+function misAlertas() { if (S._al && S._al.d === S.data) return S._al.v; const v = alertas(S.data, { hoy: hoy(), diasQuieta: Number(S.data.settings.dias_quieta || 14), yo: YO, todas: modoActual() === 'lider' }); S._al = { d: S.data, v }; return v; }
 const alertTbl = (arr, vacio) => arr.length ? `<table class="tbl"><tbody>${arr.map((a) => `<tr ${a.kind === 'proyecto' ? `data-act="verproy" data-p="${h(a.project)}" style="cursor:pointer"` : `data-open="${a.kind}" data-id="${h(a.id)}"`}><td class="mono nowrap">${h(a.code)}</td><td style="max-width:260px" title="${h(a.titulo)}">${h(a.titulo)}</td><td class="wrap small">${h(a.motivo)}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">${vacio}</div>`;
 VIEWS_FN.alertas = () => {
   const a = misAlertas(), notas = S.data.notas || [], lider = notas.filter((n) => n.lider && !n.hecha), mias = notas.filter((n) => !n.lider || n.hecha);

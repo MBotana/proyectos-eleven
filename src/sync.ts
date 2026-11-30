@@ -10,7 +10,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ESTADOS_LB, ESTADOS_NEG, ESTADOS_RED, MONEDAS } from '../public/shared.js';
 
-export type Parte = 'lbProy' | 'lb' | 'red' | 'objLin' | 'objRed';
+export type Parte = 'lbProy' | 'lb' | 'red' | 'objLin' | 'objRed' | 'pagos';
 export interface Lote { parte: Parte; lectura: number; seq: number; ultimo: boolean; encabezado: string[]; filas: { g?: string; c: string[] }[]; meta?: Record<string, unknown> }
 
 export const RE = {
@@ -23,12 +23,15 @@ export const RE = {
 export const proyectoDe = (code: string) => code.replace(/-\d+$/, '');
 
 /** Columnas que tiene que tener cada tabla (por nombre). */
-export const ESQUEMA: Record<Parte, { nombre: string; columnas: string[]; clave: string; grupo?: string; opcional?: boolean }> = {
+export const ESQUEMA: Record<Parte, { nombre: string; columnas: string[]; clave: string; grupo?: string; opcional?: boolean; extra?: string[] }> = {
   lbProy: { nombre: 'Gestión Link Building · Detalles del proyecto', columnas: ['Cliente', 'Proyecto', 'Estado', 'Fecha Inicio', 'Fecha Cierre', 'Presupuesto Mensual', 'Moneda'], clave: 'Proyecto' },
   lb: { nombre: 'Gestión Link Building · Tareas', columnas: ['Código', 'Tipo de Servicio', 'Estado Tarea', 'Anchors', 'Medio', 'Estado Negociación', 'Moneda Backlink', 'Precio Backlink', 'Fecha Entrega', 'Usuario Asignado', 'Mail Eleven'], clave: 'Código', grupo: 'Mes planificado' },
   red: { nombre: 'Gestión Content · Tareas', columnas: ['Código', 'Tema', 'País', 'Idioma', 'Sub-Proyecto', 'Variante de Sub-Proyecto', 'Deadline Tarea', 'Prioridad', 'Estado Tarea', 'Deadline Estado', 'Usuario Asignado', 'Fecha Entrega'], clave: 'Código' },
-  objLin: { nombre: 'Reporte · Seguimiento Link Building', columnas: ['Proyecto', 'Q. piezas Mensual Plan.'], clave: 'Proyecto', opcional: true },
-  objRed: { nombre: 'Reporte · Seguimiento Content', columnas: ['Proyecto', 'Q. piezas Mensual Plan.'], clave: 'Proyecto', opcional: true },
+  // extra = columnas que se toman si están (si el reporte las saca, no frena nada)
+  objLin: { nombre: 'Reporte · Seguimiento Link Building', columnas: ['Proyecto', 'Q. piezas Mensual Plan.'], extra: ['Q. Piezas Mensual Entregadas'], clave: 'Proyecto', opcional: true },
+  objRed: { nombre: 'Reporte · Seguimiento Content', columnas: ['Proyecto', 'Q. piezas Mensual Plan.'], extra: ['Q. Piezas Mensual Entregadas'], clave: 'Proyecto', opcional: true },
+  // pagos de los links publicados: se abre cada tarea en AppSheet y se mira si tiene el botón «Ingresar información de Pago» (= sin pago)
+  pagos: { nombre: 'Gestión Link Building · Pagos de links publicados', columnas: ['Código', 'Estado Tarea', 'Ingresar información de Pago', 'Estado Pago'], clave: 'Código', opcional: true },
 };
 export const PARTES = Object.keys(ESQUEMA) as Parte[];
 
@@ -49,6 +52,12 @@ export function importeAS(s: unknown): number | null {
   const v = t(s).replace(/\s/g, ''); if (!v) return null;
   if (!/^-?\$?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(v)) throw new Error(`importe inválido «${v}»`);
   return Number(v.replace(/[$,]/g, ''));
+}
+/** Cantidad entera con signo (el reporte a veces da negativos). "-" o vacío → null. */
+export function enteroConSigno(s: unknown): number | null {
+  const v = t(s); if (!v || v === '-') return null;
+  if (!/^-?\d+$/.test(v.replace(/[.,]/g, ''))) throw new Error(`número inválido «${v}»`);
+  return Number(v.replace(/[.,]/g, ''));
 }
 /** Cantidad entera ≥ 0. "-" o vacío → null. */
 export function enteroAS(s: unknown): number | null {
@@ -80,8 +89,9 @@ export function normalizar(parte: Parte, lec: { encabezado: string[]; filas: { g
     if (i !== j) { errores.push(`${esq.nombre}: la columna «${col}» aparece dos veces.`); continue; }
     idx[col] = i;
   }
+  for (const col of esq.extra || []) { const i = lec.encabezado.indexOf(col); if (i >= 0 && i === lec.encabezado.lastIndexOf(col)) idx[col] = i; }
   const mapa = new Map<string, any>();
-  if (Object.keys(idx).length !== esq.columnas.length) return mapa;
+  if (esq.columnas.some((col) => !(col in idx))) return mapa;
   const v = (f: { c: string[] }, col: string) => t(f.c[idx[col]]);
   let errFilas = 0;
   const err = (msg: string) => { if (errFilas++ < 15) errores.push(`${esq.nombre}: ${msg}`); };
@@ -109,10 +119,16 @@ export function normalizar(parte: Parte, lec: { encabezado: string[]; filas: { g
         if (!RE.proyLIN.test(clave)) throw new Error(`código de proyecto inválido «${clave}»`);
         n = { code: clave, cliente: v(f, 'Cliente'), estado: v(f, 'Estado'), inicio: fechaAS(v(f, 'Fecha Inicio')), cierre: fechaAS(v(f, 'Fecha Cierre')), presupuesto: importeAS(v(f, 'Presupuesto Mensual')), moneda: v(f, 'Moneda') };
         if (!n.cliente) throw new Error(`${clave} sin cliente`);
+      } else if (parte === 'pagos') {
+        if (!RE.tareaLIN.test(clave)) throw new Error(`código inválido «${clave}»`);
+        const boton = v(f, 'Ingresar información de Pago');
+        if (boton !== 'Sí' && boton !== 'No') throw new Error(`«Ingresar información de Pago» tiene que ser Sí o No y llegó «${boton}»`);
+        n = { as_code: clave, estado: v(f, 'Estado Tarea'), sin_pago: boton === 'Sí' ? 1 : 0, pago_estado: v(f, 'Estado Pago') };
       } else {
         const re = parte === 'objLin' ? RE.proyLIN : RE.proyRED;
         if (!re.test(clave)) throw new Error(`código de proyecto inválido «${clave}»`);
         n = { code: clave, piezasMes: enteroAS(v(f, 'Q. piezas Mensual Plan.')) };
+        if ('Q. Piezas Mensual Entregadas' in idx) n.entregadasMes = enteroConSigno(v(f, 'Q. Piezas Mensual Entregadas'));
       }
       const prev = mapa.get(clave);
       if (prev && JSON.stringify(prev) !== JSON.stringify(n)) throw new Error(`«${clave}» aparece dos veces con datos distintos`);
